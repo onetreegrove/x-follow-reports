@@ -1,9 +1,28 @@
 import { existsSync, readFileSync } from "node:fs";
-import { appendFile, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 
 const DEFAULT_SERVER_URL = "http://127.0.0.1:8787";
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+
+function requestTimeoutMs(): number {
+  const configured = Number.parseInt(process.env.REPORT_REQUEST_TIMEOUT_MS ?? "", 10);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs());
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`请求超时：${url}`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Latest Report Scanner
@@ -150,7 +169,13 @@ export async function writeRemoteUrlToReport(reportPath: string, remoteUrl: stri
     .replace(/^远端地址：.*$(?:\r?\n)?/gm, "")
     .replace(/\s+$/, "");
 
-  await writeFile(reportPath, `${withoutOldRemoteLine}\n\n${remoteLine}\n`, "utf8");
+  const tempPath = `${reportPath}.${process.pid}.tmp`;
+  try {
+    await writeFile(tempPath, `${withoutOldRemoteLine}\n\n${remoteLine}\n`, { encoding: "utf8", mode: 0o600 });
+    await rename(tempPath, reportPath);
+  } finally {
+    await rm(tempPath, { force: true }).catch(() => undefined);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +297,7 @@ async function main() {
     console.error(`[server-reporter] 正在上报至服务器...`);
     const apiUrl = `${serverUrl.replace(/\/$/, "")}/api/reports`;
 
-    const response = await fetch(apiUrl, {
+    const response = await fetchWithTimeout(apiUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json; charset=utf-8",

@@ -235,9 +235,29 @@ export function buildFeishuPostMessages(options: {
   return messages;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+
+function requestTimeoutMs(): number {
+  const configured = Number.parseInt(process.env.FEISHU_REQUEST_TIMEOUT_MS ?? "", 10);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs());
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`请求超时：${url.replace(/([?&]key=)[^&]+/i, "$1<redacted>")}`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function sendFeishuWebhook(webhook: string, messages: FeishuPostMessage[]): Promise<void> {
   for (const [index, message] of messages.entries()) {
-    const response = await fetch(webhook, {
+    const response = await fetchWithTimeout(webhook, {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8" },
       body: JSON.stringify(message),

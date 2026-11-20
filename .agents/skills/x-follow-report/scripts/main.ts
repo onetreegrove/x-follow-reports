@@ -198,6 +198,7 @@ export async function writeMaterialOutputs(options: WriteMaterialOptions): Promi
     skipped: options.skipped,
     errors: options.errors,
     warnings: options.warnings,
+    includeReplies: options.includeReplies,
   });
 }
 

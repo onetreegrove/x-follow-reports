@@ -47,6 +47,12 @@ const DEFAULT_FIELD_TOGGLES: Record<string, boolean> = {
   withDisallowedReplyControls: false,
 };
 
+const queryInfoCache = new Map<TimelineKind, QueryInfo>();
+
+export function clearQueryInfoCache(): void {
+  queryInfoCache.clear();
+}
+
 function headers(cookieMap: Record<string, string>): Record<string, string> {
   const userAgent = process.env.X_USER_AGENT?.trim() || DEFAULT_USER_AGENT;
   const bearer = process.env.X_BEARER_TOKEN?.trim() || DEFAULT_BEARER_TOKEN;
@@ -78,6 +84,26 @@ function browserHeaders(cookieMap: Record<string, string>): Record<string, strin
   return h;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+function requestTimeoutMs(): number {
+  const configured = Number.parseInt(process.env.X_REQUEST_TIMEOUT_MS ?? "", 10);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+async function fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), requestTimeoutMs());
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(`请求超时：${safeUrlLabel(url)}`);
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function safeUrlLabel(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
@@ -99,7 +125,7 @@ function apiErrorSummary(text: string): string {
 }
 
 async function fetchText(url: string, init?: RequestInit): Promise<string> {
-  const res = await fetch(url, init);
+  const res = await fetchWithTimeout(url, init);
   const text = await res.text();
   if (!res.ok) throw new Error(`请求失败 ${res.status}: ${safeUrlLabel(url)} (${apiErrorSummary(text)})`);
   return text;
@@ -149,11 +175,16 @@ function parseOperationQueryId(source: string, operationName: string): string | 
 }
 
 async function discoverQueryInfo(timeline: TimelineKind, cookieMap: Record<string, string>): Promise<QueryInfo> {
+  const cached = queryInfoCache.get(timeline);
+  if (cached) return cached;
+
   const operationName = timeline === "following" ? "HomeLatestTimeline" : "HomeTimeline";
   const envName = timeline === "following" ? "X_FOLLOWING_TIMELINE_QUERY_ID" : "X_HOME_TIMELINE_QUERY_ID";
   const envQueryId = process.env[envName]?.trim();
   if (envQueryId) {
-    return { queryId: envQueryId, operationName, features: DEFAULT_FEATURES, fieldToggles: DEFAULT_FIELD_TOGGLES };
+    const queryInfo = { queryId: envQueryId, operationName, features: DEFAULT_FEATURES, fieldToggles: DEFAULT_FIELD_TOGGLES };
+    queryInfoCache.set(timeline, queryInfo);
+    return queryInfo;
   }
 
   const fetchHeaders = browserHeaders(cookieMap);
@@ -170,7 +201,9 @@ async function discoverQueryInfo(timeline: TimelineKind, cookieMap: Record<strin
     const chunk = await fetchText(scriptUrl, { headers: fetchHeaders });
     const queryId = parseOperationQueryId(chunk, operationName);
     if (queryId) {
-      return { queryId, operationName, features: DEFAULT_FEATURES, fieldToggles: DEFAULT_FIELD_TOGGLES };
+      const queryInfo = { queryId, operationName, features: DEFAULT_FEATURES, fieldToggles: DEFAULT_FIELD_TOGGLES };
+      queryInfoCache.set(timeline, queryInfo);
+      return queryInfo;
     }
   }
   throw new Error(`无法发现 ${operationName} queryId。可设置 ${envName} 后重试。`);
@@ -201,7 +234,7 @@ export async function fetchTimelinePage(options: {
   url.searchParams.set("features", JSON.stringify(query.features));
   url.searchParams.set("fieldToggles", JSON.stringify(query.fieldToggles));
 
-  const res = await fetch(url.toString(), { headers: headers(options.cookieMap) });
+  const res = await fetchWithTimeout(url.toString(), { headers: headers(options.cookieMap) });
   const text = await res.text();
   if (!res.ok) throw new Error(`X API 错误 (${res.status}, ${query.operationName}): ${apiErrorSummary(text)}`);
   try {

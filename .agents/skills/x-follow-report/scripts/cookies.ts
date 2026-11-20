@@ -12,7 +12,7 @@ import {
 } from "baoyu-chrome-cdp";
 
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 
@@ -112,8 +112,9 @@ async function loadCookiesFromFile(): Promise<Record<string, string>> {
 
 export async function saveCookies(cookieMap: Record<string, string>): Promise<string> {
   const cookiePath = resolveCookiePath();
-  await mkdir(path.dirname(cookiePath), { recursive: true });
-  await writeFile(cookiePath, JSON.stringify(filterCookieMap(cookieMap), null, 2), "utf8");
+  await mkdir(path.dirname(cookiePath), { recursive: true, mode: 0o700 });
+  await writeFile(cookiePath, JSON.stringify(filterCookieMap(cookieMap), null, 2), { encoding: "utf8", mode: 0o600 });
+  await chmod(cookiePath, 0o600);
   return cookiePath;
 }
 

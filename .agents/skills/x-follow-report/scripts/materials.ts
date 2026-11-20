@@ -7,9 +7,9 @@ function score(tweet: NormalizedTweet): number {
     + (tweet.metrics.replies || 0);
 }
 
-function isObviousNoise(tweet: NormalizedTweet): boolean {
+function isObviousNoise(tweet: NormalizedTweet, includeReplies: boolean): boolean {
   const text = `${tweet.text} ${tweet.authorHandle}`.toLowerCase();
-  if (tweet.isReply) return true;
+  if (tweet.isReply && !includeReplies) return true;
   return /war in ukraine|trump|taxes|katseye|wildworld tour|glp-1|insurance|football|nba|celebrity/i.test(text);
 }
 
@@ -38,11 +38,17 @@ function extractKeywords(tweets: NormalizedTweet[]): string[] {
   return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([word]) => word);
 }
 
-export function selectMaterialTweets(tweets: NormalizedTweet[]): NormalizedTweet[] {
+export function selectMaterialTweets(tweets: NormalizedTweet[], options: { includeReplies?: boolean } = {}): NormalizedTweet[] {
+  const seen = new Set<string>();
   return tweets
-    .filter((tweet) => !isObviousNoise(tweet))
+    .filter((tweet) => !isObviousNoise(tweet, options.includeReplies ?? false))
     .filter((tweet) => isDeveloperOrAiRelevant(tweet))
-    .sort((a, b) => score(b) - score(a));
+    .sort((a, b) => score(b) - score(a))
+    .filter((tweet) => {
+      if (seen.has(tweet.tweetId)) return false;
+      seen.add(tweet.tweetId);
+      return true;
+    });
 }
 
 export function buildReportMaterials(options: {
@@ -57,8 +63,9 @@ export function buildReportMaterials(options: {
   skipped?: number;
   errors?: string[];
   warnings?: string[];
+  includeReplies?: boolean;
 }): ReportMaterials {
-  const selected = selectMaterialTweets(options.tweets);
+  const selected = selectMaterialTweets(options.tweets, { includeReplies: options.includeReplies });
   return {
     version: 1,
     reportKind: options.reportKind,

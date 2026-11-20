@@ -53,6 +53,7 @@ export type WriteMaterialOptions = {
   skipped: number;
   errors: string[];
   warnings?: string[];
+  includeReplies?: boolean;
   now?: Date;
 };
 

@@ -51,9 +51,15 @@ description: 抓取用户的 X/Twitter 关注流或主页时间线，使用非�
 优先使用内置 Bun TypeScript 脚本执行抓取：
 
 ```bash
-cd .agents/skills/x-follow-report/scripts
-bun install
-bun main.ts --timeline following --max-items 200 --lookback-hours 24 --materials-file /tmp/x-follow-materials.json
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/x-follow-report.XXXXXX")"
+trap 'rm -rf "$RUN_DIR"' EXIT
+
+(cd "$PROJECT_ROOT/.agents/skills/x-follow-report/scripts" && bun install --frozen-lockfile)
+bun --env-file="$PROJECT_ROOT/.env" \
+  "$PROJECT_ROOT/.agents/skills/x-follow-report/scripts/main.ts" \
+  --timeline following --max-items 200 --lookback-hours 24 \
+  --accept-danger --materials-file "$RUN_DIR/materials.json"
 ```
 
 执行流程：
@@ -62,7 +68,7 @@ bun main.ts --timeline following --max-items 200 --lookback-hours 24 --materials
 3. **素材导出**：默认向 stdout 打印结构化推文事实；如传入 `--materials-file` 则写入指定文件。不包含 Cookie、Token 或原始 API 响应。
 4. **报告撰写**：当前执行环境读取素材，按下方“报告模板”生成中文 AI 开发者早/午/晚报，包含今日要点、资讯标题、正文和关联推文。
 5. **文件落盘**：将最终 Markdown 写入素材中的 `outputPath`，路径格式为 `YYYY-MM/DD/HHMMSS-早|午|晚报.md`。
-6. **质量检查**：写完后扫描泛化模板话，确认没有 `开发者社区信号`、`产品发布与关键更新`、`新工具/资源` 等表达。
+6. **质量检查**：写完后运行 `bun report-quality.ts --report <报告路径>`。检查必须通过后才能进入上报或飞书推送；它会拦截英文原文标题/正文、重复来源推文和缺失章节。
 7. **可选发送**：如果用户要求发到飞书群，使用 `feishu-sender` skill 进行推送。
 
 ## AI 开发者早/午/晚报生成规则
@@ -115,6 +121,7 @@ bun main.ts --timeline following --max-items 200 --lookback-hours 24 --materials
 - 不需要 `OPENAI_API_KEY`，也不从脚本调用任何大模型 API。
 - 脚本只导出素材，报告正文由当前执行环境撰写；没有兜底 Markdown 输出。
 - 所有说明性文字使用中文；产品名、账号、模型名、URL 可保留原文。
+- 每条资讯必须先翻译或改写成中文，再写入标题和正文；禁止直接复制素材中的 `text` 字段。英文推文只能作为理解依据，不能作为资讯正文输出。
 - 每条资讯标题必须包含具体主体和动作，让读者一眼看出发生了什么。
 - 摘要必须说明该动态的具体内容，不允许使用“开发者社区信号”“产品发布与关键更新”“技术洞察与社区热议”等泛化表达。
 - 不设置资讯条数上限；只过滤明显无关噪声。
@@ -123,11 +130,23 @@ bun main.ts --timeline following --max-items 200 --lookback-hours 24 --materials
 执行日报时优先使用：
 
 ```bash
-cd .agents/skills/x-follow-report/scripts
-bun main.ts --timeline following --max-items 200 --lookback-hours 24 --materials-file /tmp/x-follow-materials.json
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/x-follow-report.XXXXXX")"
+trap 'rm -rf "$RUN_DIR"' EXIT
+
+bun --env-file="$PROJECT_ROOT/.env" \
+  "$PROJECT_ROOT/.agents/skills/x-follow-report/scripts/main.ts" \
+  --timeline following --max-items 200 --lookback-hours 24 \
+  --accept-danger --materials-file "$RUN_DIR/materials.json"
 ```
 
-然后读取 `/tmp/x-follow-materials.json`，将报告写入其中的 `outputPath`。
+然后读取 `$RUN_DIR/materials.json`，将报告写入其中的 `outputPath`。后续质量检查和发布步骤都使用同一个报告路径。
+
+写入后执行：
+
+```bash
+bun report-quality.ts --report <报告路径>
+```
 
 
 ## 失败处理

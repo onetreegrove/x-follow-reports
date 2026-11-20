@@ -66,6 +66,12 @@ describe("report materials", () => {
     expect(JSON.stringify(materials)).not.toContain("ct0");
   });
 
+  test("keeps replies when includeReplies is enabled", () => {
+    const selected = selectMaterialTweets([tweet({ isReply: true })], { includeReplies: true });
+
+    expect(selected.map((item) => item.tweetId)).toEqual(["1"]);
+  });
+
   test("selectMaterialTweets removes obvious noise but keeps all relevant items without a cap", () => {
     const tweets = [
       ...Array.from({ length: 12 }, (_, index) =>

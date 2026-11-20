@@ -97,7 +97,7 @@ export function parseExtendConfigText(text: string): PartialConfig {
   return parseExtendConfigTextWithWarnings(text).config;
 }
 
-export function resolveConfigPaths(cwd = process.cwd()): string[] {
+export function resolveConfigPaths(cwd = PROJECT_ROOT): string[] {
   const xdg = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), ".config");
   return [
     path.join(cwd, ".x-follow-report", "EXTEND.md"),
@@ -106,7 +106,7 @@ export function resolveConfigPaths(cwd = process.cwd()): string[] {
   ];
 }
 
-export async function loadExtendConfigWithWarnings(cwd = process.cwd()): Promise<ParsedConfig & { path?: string }> {
+export async function loadExtendConfigWithWarnings(cwd = PROJECT_ROOT): Promise<ParsedConfig & { path?: string }> {
   for (const candidate of resolveConfigPaths(cwd)) {
     if (!existsSync(candidate)) continue;
     return { ...parseExtendConfigTextWithWarnings(await readFile(candidate, "utf8")), path: candidate };
@@ -114,7 +114,7 @@ export async function loadExtendConfigWithWarnings(cwd = process.cwd()): Promise
   return { config: {}, warnings: [] };
 }
 
-export async function loadExtendConfig(cwd = process.cwd()): Promise<PartialConfig> {
+export async function loadExtendConfig(cwd = PROJECT_ROOT): Promise<PartialConfig> {
   return (await loadExtendConfigWithWarnings(cwd)).config;
 }
 

@@ -1,131 +1,166 @@
 ---
 name: x-follow-workflow
-description: 这是一个全自动整合型工作流技能。支持一键执行：抓取 X/Twitter 关注时间线、生成 AI 开发者简报并落盘、上报至本地/远端报告服务器、以及将今日要点发送到飞书群。包含沙箱网络限制自动提权（require_escalated）重试机制，以及静默成功/失败汇报机制。
+description: 编排 X 关注流抓取、中文 AI 开发者简报生成、报告质量检查、可选的报告服务器发布和飞书要点推送。默认只生成并校验本地报告，外部发布必须由用户明确要求。
 ---
 
-# X Follow 全自动发布工作流 (x-follow-workflow)
+# X Follow 工作流
 
-## 概览
-此技能将以下三个子工作流编排为一个完整的自动化流水线：
-1. **抓取 X 时间线并生成简报**：采集 `following` 时间线数据，并在本地生成中文 AI 开发者简报 Markdown 报告。
-2. **发布至报告服务器**：将最新报告上报至 reports server，并将返回的远端地址回写到报告末尾。
-3. **飞书群要点推送**：提取报告中的“今日要点”发送到飞书群，并附带完整报告的远端链接。
+## 目标
 
-## 核心设计要求
-- **零敏感信息泄露**：不要打印任何 Token、Cookie、Webhook 或任何敏感凭据。
-- **沙箱网络受限自动提权机制**：在抓取 X 时间线时，如果默认未提权的沙箱环境因网络/DNS限制导致请求失败，**必须立刻自动以 `unsandboxed` 提权方式重跑一次**。
-- **单步失败熔断与报告**：任一步骤失败，熔断并停止后续步骤，并将失败步骤、可读原因和建议处理方式输出到当前对话中。
-- **成功静默机制**：如果所有步骤全部成功，**不需要**在当前对话中输出任何消息。
+这个技能把以下步骤串成一个可恢复、可检查的流水线：
 
----
+1. 抓取 X 关注时间线并导出结构化素材。
+2. 根据素材生成中文早报、午报或晚报。
+3. 校验报告结构、语言和来源链接。
+4. 用户明确要求时，将报告发布到报告服务器。
+5. 用户明确要求时，将“今日要点”发送到飞书群。
 
-## 详细工作流执行步骤
+默认运行模式是 **report-only**：只抓取、生成和校验本地报告，不上传、不发送消息。只有用户明确要求“发布”“上报”“发送到飞书”或等价操作时，才能执行外部副作用。
 
-### 步骤 1：X/Twitter 关注流抓取与素材生成
+## 不可违反的约束
 
-#### A. 执行抓取
-切到 `.agents/skills/x-follow-report/scripts` 目录并运行以下命令（默认使用 `following`、`max_items 200`、`lookback_hours 24`，输出素材到 `/tmp/x-follow-materials.json`）：
+- 不打印 Token、Cookie、Webhook、Authorization Header 或 `.env` 内容。
+- 每次运行只使用一个明确的 `REPORT_PATH`，后续步骤不得重新扫描“最新报告”。
+- 外部写入前必须先通过质量检查和 dry-run 预检。
+- 只对网络连接、DNS、429 和 5xx 错误进行一次受控重试；401、403、参数错误、质量检查失败和缺少凭据时立即停止。
+- 任一步骤失败都要熔断，停止后续步骤，并报告失败阶段、可读原因和下一步建议。
+- 抓取结果包含部分错误时，标记为降级结果；未经用户明确允许，不得发布降级结果。
+- 成功时不要输出完整报告、素材 JSON 或任何凭据。需要返回结果时，只返回报告路径和阶段状态。
+
+## 运行前准备
+
+从项目根目录执行，不要把工作目录切到某个 `scripts/` 子目录。这样可以正确读取项目根目录的 `.x-follow-report/EXTEND.md` 和 `.env`。
+
 ```bash
-cd .agents/skills/x-follow-report/scripts
-bun --env-file=../../../../.env main.ts --timeline following --max-items 200 --lookback-hours 24 --materials-file /tmp/x-follow-materials.json
+PROJECT_ROOT="$(git rev-parse --show-toplevel)"
+RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/x-follow-workflow.XXXXXX")"
+trap 'rm -rf "$RUN_DIR"' EXIT
 ```
 
-#### B. 沙箱网络受限重试与提权逻辑 (CRITICAL)
-1. **识别网络限制**：
-   若上述命令运行失败，检查其 stdout 或 stderr 输出。如果包含以下任何一项：
-   - 无法访问或连接到 `https://x.com` 或 `api.x.com`
-   - `getaddrinfo ENOTFOUND`、`connect ETIMEDOUT`、`ECONNREFUSED` 或其他 DNS/端口连通性异常
-   - `"Was there a typo in the url or port?"`
-   - 其他明显的沙箱网络访问限制症状
-2. **提权（Escalation）重跑**：
-   - **不要**直接判定步骤 1 失败。
-   - 立即向系统申请对 `bun` 或 `bash` 命令的 `unsandboxed` 权限：
-     调用 `ask_permission` 工具，设置 `Action="unsandboxed"`, `Target="bun"` (或 `bun main.ts` / `bash`)。
-   - 申请成功后，在 **提权（Unsandboxed）** 状态下，立即**重跑一次**相同的抓取命令。
-3. **最终判定**：
-   - 只有在提权重跑后依然失败时，才判定步骤 1 为真正失败，停止后续步骤，并向用户报告。
+首次运行或依赖变化后，安装抓取脚本依赖：
 
-#### C. 中文 AI 开发者简报撰写与落盘
-抓取成功后，读取 `/tmp/x-follow-materials.json` 的素材：
-1. **生成时间与文件名判定**：
-   根据当前系统的本地时间，决定简报类型及文件名：
-   - **00:00 - 12:00**：AI 开发者早报
-   - **12:00 - 14:00**：AI 开发者午报
-   - **14:00 之后**：AI 开发者晚报
-2. **报告结构**：
-   必须严格按照以下 Markdown 模板撰写，不得包含任何泛化模板话（如 "开发者社区信号"、"产品发布与关键更新"、"新工具/资源" 等）：
-   ```markdown
-   # AI 开发者早报|午报|晚报
-   
-   生成时间：YYYY-MM-DD HH:mm:ss
-   来源：X 关注时间线
-   
-   ## 今日要点
-   
-   - 要点一
-   - 要点二
-   
-   ## 资讯
-   
-   ### 具体资讯标题
-   
-   正文内容，说明该动态的具体内容 and 影响。
-   
-   相关推文：
-   - 账号名: https://x.com/...
-   ```
-3. **落盘保存**：
-   将生成的 Markdown 报告保存到项目根目录下的 `.x-follow-report/report-outputs/` 目录，按照日期层次结构保存：
-   `.x-follow-report/report-outputs/YYYY-MM/DD/HHMMSS-早|午|晚报.md`
-   （示例：`.x-follow-report/report-outputs/2026-05/29/175028-晚报.md`）。
+```bash
+(cd "$PROJECT_ROOT/.agents/skills/x-follow-report/scripts" && bun install --frozen-lockfile)
+```
 
----
+运行前检查：
 
-### 步骤 2：上报至报告服务器与远端链接回写
+- `bun` 可执行。
+- X 凭据来自 `X_AUTH_TOKEN`、`X_CT0` 或已批准的本地登录状态。
+- 如果需要发布，配置 `REPORT_SERVER_URL` 和 `REPORT_UPLOAD_TOKEN`。
+- 如果需要发送飞书，配置 `FEISHU_WEBHOOK`。
+- `.x-follow-report/consent.json` 已记录用户对非官方 X Web/API 访问的同意；没有记录时必须先取得同意。
 
-1. 切到 `.agents/skills/server-reporter/scripts` 目录并运行以下命令，将刚生成的最新报告上传至服务器：
-   ```bash
-   cd .agents/skills/server-reporter/scripts
-   bun reporter.ts --report ../../../.x-follow-report/report-outputs/YYYY-MM/DD/HHMMSS-早|午|晚报.md
-   ```
-   *注意：项目已在 `.env` 中妥善保存了服务器的 `REPORT_SERVER_URL` 和 `REPORT_UPLOAD_TOKEN`，脚本会自动加载，切勿在命令行或日志中打印这些值。*
-2. **确认远端链接回写**：
-   - 上报成功后，确认原 Markdown 报告的末尾已由脚本成功回写了远端访问地址：
-     `远端地址：https://x-ai.tuanshuji.cn/?report=...`
-   - 如果发生上传失败或无法回写，则判定步骤 2 失败，熔断并停止后续步骤。
+检查变量是否存在即可，不要打印变量值。
 
----
+## 阶段 1：抓取素材
 
-### 步骤 3：飞书今日要点富文本推送
+从项目根目录运行，使用独立的临时素材文件，并显式传入非交互授权参数：
 
-1. 切到 `.agents/skills/feishu-sender/scripts` 目录并运行飞书发送脚本：
-   ```bash
-   cd .agents/skills/feishu-sender/scripts
-   bun feishu.ts --report ../../../.x-follow-report/report-outputs/YYYY-MM/DD/HHMMSS-早|午|晚报.md
-   ```
-   *注意：项目已在 `.env` 中保存了 `FEISHU_WEBHOOK`，脚本会自动加载，切勿在命令行或日志中打印。*
-2. **确认发送成功**：
-   - 确认飞书发送接口返回 `code: 0` 成功响应。
-   - 确认发送的富文本卡片中包含了“今日要点”信息，且如果步骤 2 成功回写了远端地址，消息底部应正确附带“点击查看完整报告”的超链接。
-   - 如果推送失败，判定步骤 3 失败。
+```bash
+bun --env-file=.env \
+  .agents/skills/x-follow-report/scripts/main.ts \
+  --timeline following \
+  --max-items 200 \
+  --lookback-hours 24 \
+  --accept-danger \
+  --materials-file "$RUN_DIR/materials.json"
+```
 
----
+读取 `$RUN_DIR/materials.json`，保存其中的 `outputPath` 为 `REPORT_PATH`。后续所有步骤都使用这个路径。
 
-## 错误汇报与成功静默机制
+如果 `errors` 非空、`selectedTweets` 为 0，或素材文件无法解析：
 
-### 失败汇报规则
-如果工作流中的**任一步骤**失败：
-1. 立即停止后续所有步骤（熔断）。
-2. 在当前对话中向用户发送一条清晰且结构化的中文错误报告，格式如下：
-   ```markdown
-   ❌ **工作流执行失败**
-   
-   - **失败步骤**：[步骤名称，例如：步骤 1 (抓取 X 时间线)]
-   - **错误原因**：[可读原因，例如：提权后抓取仍提示 API 401 Unauthorized，可能需要刷新 Token。]
-   - **建议处理方式**：[具体的排查或操作建议，例如：请运行 `bun main.ts --login` 重新登录。]
-   ```
+- `report-only` 模式可以保留素材并报告降级状态，但不要伪造报告内容。
+- `publish`、`notify` 和 `all` 模式必须停止，除非用户明确允许发布降级结果。
 
-### 成功静默规则
-- 如果工作流**全部成功**完成：
-  - **不要向当前对话发送任何消息或总结**。
-  - 直接结束本次 turn 即可。
+网络失败时，只在确认错误属于 DNS、连接失败、429 或 5xx 后请求宿主提供网络权限，再用完全相同的命令重试一次。不要使用固定的、依赖宿主实现的 `ask_permission` 工具名。
+
+## 阶段 2：生成和校验报告
+
+根据素材中的 `generatedAt` 和 `reportKind` 写入 `REPORT_PATH`。报告必须满足：
+
+- 标题为 `# AI 开发者早报`、`# AI 开发者午报` 或 `# AI 开发者晚报`。
+- 包含 `生成时间` 和 `来源`。
+- 包含 `## 今日要点`，列出 3–6 条具体要点。
+- 包含 `## 资讯`，每条资讯使用 `###` 标题。
+- 每条资讯都有中文改写正文、`相关推文：` 和至少一个来源链接。
+- 不直接复制英文推文原文，不使用泛化栏目名或虚构事实。
+- 不新增其他二级栏目，不把 Token、Cookie 或内部配置写入报告。
+
+报告写入后必须执行质量检查：
+
+```bash
+bun .agents/skills/x-follow-report/scripts/report-quality.ts \
+  --report "$REPORT_PATH"
+```
+
+质量检查失败时立即熔断，不得进入发布或飞书推送阶段。
+
+## 阶段 3：发布到报告服务器
+
+只有用户明确要求发布时执行。先 dry-run：
+
+```bash
+bun .agents/skills/server-reporter/scripts/reporter.ts \
+  --project-root "$PROJECT_ROOT" \
+  --report "$REPORT_PATH" \
+  --dry-run
+```
+
+预检通过后再执行真实发布：
+
+```bash
+bun .agents/skills/server-reporter/scripts/reporter.ts \
+  --project-root "$PROJECT_ROOT" \
+  --report "$REPORT_PATH"
+```
+
+只有用户明确要求覆盖同路径旧报告时，才追加 `--overwrite`。发布成功后检查 `REPORT_PATH` 末尾存在且只有一条 `远端地址：...`，并保存脚本输出的远端地址供下一阶段使用。
+
+如果服务器返回“已存在”，不要自动覆盖；应报告冲突并等待用户明确选择覆盖或换路径。
+
+## 阶段 4：发送飞书要点
+
+只有用户明确要求发送到飞书时执行。先 dry-run：
+
+```bash
+bun .agents/skills/feishu-sender/scripts/feishu.ts \
+  --project-root "$PROJECT_ROOT" \
+  --report "$REPORT_PATH" \
+  --dry-run
+```
+
+预检通过后再真实发送：
+
+```bash
+bun .agents/skills/feishu-sender/scripts/feishu.ts \
+  --project-root "$PROJECT_ROOT" \
+  --report "$REPORT_PATH"
+```
+
+确认每条消息都返回 `code: 0`。如果多段消息只发送了部分，报告“部分发送”，不要自动重复发送全部消息。
+
+## 错误报告格式
+
+失败时只输出脱敏后的结构化信息：
+
+```markdown
+❌ **工作流执行失败**
+
+- **阶段**：抓取 / 生成 / 质量检查 / 发布 / 飞书推送
+- **状态**：失败或降级
+- **原因**：不包含凭据的可读错误
+- **报告**：`REPORT_PATH`（如果已经生成）
+- **建议**：下一步排查或可重试命令
+```
+
+不要把原始环境变量、请求头、完整异常堆栈或包含凭据的 URL 放入错误报告。
+
+## 重试和恢复
+
+- 抓取失败后，保留 `$RUN_DIR/materials.json` 供诊断；不要覆盖已有报告。
+- 发布成功但本地回写失败时，停止飞书推送，并报告远端发布已成功、回写未完成。
+- 飞书部分发送失败时，不自动重发已经成功的片段。
+- 重跑时继续使用原来的 `REPORT_PATH`，除非用户明确要求生成新报告。
+- 临时目录在运行结束后清理；需要保留诊断材料时，先复制到用户指定位置，再结束运行。
