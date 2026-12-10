@@ -72,6 +72,17 @@ describe("report materials", () => {
     expect(selected.map((item) => item.tweetId)).toEqual(["1"]);
   });
 
+  test("keeps short AI product quota reset announcements", () => {
+    const selected = selectMaterialTweets([
+      tweet({ tweetId: "en-reset", text: "Gemini quota resets at midnight." }),
+      tweet({ tweetId: "zh-reset", text: "Grok 今天重置高级套餐的使用额度。" }),
+      tweet({ tweetId: "generic-reset", text: "Disk quota resets at midnight." }),
+      tweet({ tweetId: "password-reset", text: "Gemini password reset is now open." }),
+    ]);
+
+    expect(selected.map((item) => item.tweetId)).toEqual(["en-reset", "zh-reset"]);
+  });
+
   test("selectMaterialTweets removes obvious noise but keeps all relevant items without a cap", () => {
     const tweets = [
       ...Array.from({ length: 12 }, (_, index) =>

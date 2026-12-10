@@ -15,6 +15,11 @@ function isObviousNoise(tweet: NormalizedTweet, includeReplies: boolean): boolea
 
 function isDeveloperOrAiRelevant(tweet: NormalizedTweet): boolean {
   const text = `${tweet.text} ${tweet.links.join(" ")}`.toLowerCase();
+  const mentionsModelOrProduct = /\b(?:gemini|antigravity|grok|qwen|copilot|deepseek)\b|通义千问/i.test(tweet.text);
+  const mentionsQuotaReset = (/\b(?:quota|usage|rate limits?|credits?)\b/i.test(tweet.text)
+    && /\breset(?:s|ting)?\b/i.test(tweet.text))
+    || /(?:额度|配额|次数|限额|速率限制).*(?:重置|刷新)|(?:重置|刷新).*(?:额度|配额|次数|限额|速率限制)/s.test(tweet.text);
+  if (mentionsModelOrProduct && mentionsQuotaReset) return true;
   return /ai|agent|codex|claude|chatgpt|gpt|model|llm|coding|code|developer|devbox|cli|github|huggingface|open source|benchmark|eval|paper|research|workflow|api|langchain|openai|anthropic|工具|开发|模型|开源|评测|论文|编程|代码|提示词|智能体/.test(text);
 }
 
