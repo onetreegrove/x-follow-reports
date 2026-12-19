@@ -295,9 +295,9 @@ async function main(): Promise<void> {
   for (const warning of configWarnings) log(`[x-follow-report] 配置警告：${warning}`);
 
   const config = mergeConfig(DEFAULT_CONFIG, extendConfig.config, cli);
-  const periodEnd = new Date().toISOString();
   const periodStart = new Date(Date.now() - config.lookbackHours * 60 * 60 * 1000).toISOString();
   const collection = await collectTimeline(config, cookieMap, log);
+  const periodEnd = new Date().toISOString();
 
   const materials = await writeMaterialOutputs({
     tweets: collection.tweets,

@@ -13,13 +13,19 @@ function isObviousNoise(tweet: NormalizedTweet, includeReplies: boolean): boolea
   return /war in ukraine|trump|taxes|katseye|wildworld tour|glp-1|insurance|football|nba|celebrity/i.test(text);
 }
 
+function mentionsQuotaReset(text: string): boolean {
+  const product = /\b(?:gemini|antigravity|grok|qwen|copilot|deepseek|cursor)(?:\d+(?:\.\d+)*)?\b|通义千问/i;
+  const quota = /\b(?:quotas?|usage|limits?|credits?|requests?|calls?)\b|额度|配额|次数|限额|(?:速率|调用|使用|请求)(?:限制|上限)/i;
+  if (!product.test(text) || !quota.test(text)) return false;
+
+  // A password reset request also contains both "request" and "reset".
+  const passwordReset = /\b(?:password[\s-]+resets?|reset\s+(?:(?:your|my|the)\s+)?password)\b/gi;
+  return /\breset(?:s|ting)?\b|重置|刷新/i.test(text.replace(passwordReset, ""));
+}
+
 function isDeveloperOrAiRelevant(tweet: NormalizedTweet): boolean {
+  if (mentionsQuotaReset(tweet.text)) return true;
   const text = `${tweet.text} ${tweet.links.join(" ")}`.toLowerCase();
-  const mentionsModelOrProduct = /\b(?:gemini|antigravity|grok|qwen|copilot|deepseek)\b|通义千问/i.test(tweet.text);
-  const mentionsQuotaReset = (/\b(?:quota|usage|rate limits?|credits?)\b/i.test(tweet.text)
-    && /\breset(?:s|ting)?\b/i.test(tweet.text))
-    || /(?:额度|配额|次数|限额|速率限制).*(?:重置|刷新)|(?:重置|刷新).*(?:额度|配额|次数|限额|速率限制)/s.test(tweet.text);
-  if (mentionsModelOrProduct && mentionsQuotaReset) return true;
   return /ai|agent|codex|claude|chatgpt|gpt|model|llm|coding|code|developer|devbox|cli|github|huggingface|open source|benchmark|eval|paper|research|workflow|api|langchain|openai|anthropic|工具|开发|模型|开源|评测|论文|编程|代码|提示词|智能体/.test(text);
 }
 

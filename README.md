@@ -119,7 +119,7 @@ API 服务支持以下环境变量：
 | `REPORT_ROOT` | 报告 Markdown 根目录 | 自动选择 `.x-follow-report/report-outputs` |
 | `REPORT_UPLOAD_TOKEN` | 上传报告接口的鉴权 Token | 未配置时禁用上传 |
 
-如果没有设置 `REPORT_ROOT`，服务会优先查找当前目录上一级的 `.x-follow-report/report-outputs`，不存在时使用当前工作目录下的 `.x-follow-report/report-outputs`。
+如果没有设置 `REPORT_ROOT`，服务会先查找上一级目录下的 `.x-follow-report/report-outputs`，再查找当前工作目录下的同名目录。如果两处都不存在，服务从仓库的 `web/` 启动时会使用项目根目录，独立部署时会使用当前工作目录。
 
 ## API 简介
 

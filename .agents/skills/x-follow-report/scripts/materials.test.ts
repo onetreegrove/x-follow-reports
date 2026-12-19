@@ -83,6 +83,33 @@ describe("report materials", () => {
     expect(selected.map((item) => item.tweetId)).toEqual(["en-reset", "zh-reset"]);
   });
 
+  test.each([
+    "Gemini quotas reset at midnight.",
+    "Grok limits reset at midnight.",
+    "Qwen3 额度重置了",
+    "Cursor 额度已重置。",
+    "Gemini 的 quota 已重置。",
+    "Grok 额度 reset 了",
+    "Gemini requests reset at midnight.",
+    "Gemini 每分钟调用限制已重置。",
+    "Qwen3.5 使用上限已刷新。",
+    "Gemini quotas reset tomorrow. Password reset requests are separate.",
+  ])("retains quota announcements for known products: %s", (text) => {
+    expect(selectMaterialTweets([tweet({ text })])).toHaveLength(1);
+  });
+
+  test.each([
+    "Disk quotas reset at midnight.",
+    "Cursor password reset is now open.",
+    "Gemini password reset requests",
+    "Grok password-reset request",
+    "Cursor requests that you reset your password.",
+    "Grok limits have increased.",
+    "Qwenish 额度已重置。",
+  ])("does not classify unrelated messages as quota resets: %s", (text) => {
+    expect(selectMaterialTweets([tweet({ text })])).toHaveLength(0);
+  });
+
   test("selectMaterialTweets removes obvious noise but keeps all relevant items without a cap", () => {
     const tweets = [
       ...Array.from({ length: 12 }, (_, index) =>

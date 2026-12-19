@@ -1,7 +1,20 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { ReportKind } from "./types";
 
 const REPORT_PATH_RE = /^\d{4}-\d{2}\/\d{2}\/[^/]+\.md$/;
+
+export function resolveReportRoot(cwd: string, configuredRoot?: string): string {
+  if (configuredRoot) return path.resolve(cwd, configuredRoot);
+
+  const localRoot = path.join(cwd, ".x-follow-report", "report-outputs");
+  const parentRoot = path.join(cwd, "..", ".x-follow-report", "report-outputs");
+  if (existsSync(parentRoot)) return parentRoot;
+  if (existsSync(localRoot)) return localRoot;
+
+  const inWorkspaceWeb = existsSync(path.join(cwd, "..", ".agents", "skills", "x-follow-report"));
+  return inWorkspaceWeb ? parentRoot : localRoot;
+}
 
 export function isValidReportPath(relativePath: string): boolean {
   if (path.isAbsolute(relativePath)) return false;

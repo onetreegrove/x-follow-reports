@@ -1,7 +1,85 @@
 import { readFile } from "node:fs/promises";
 import process from "node:process";
+import MarkdownIt from "markdown-it";
+
+// Match the reader's Markdown settings, including automatic links for bare URLs.
+const md = new MarkdownIt({ html: false, linkify: true, typographer: true });
+
+function linksByLine(markdown: string): Map<number, string[]> {
+  const links = new Map<number, string[]>();
+  // Parse the whole document so reference links resolve even across sections.
+  for (const token of md.parse(markdown, {})) {
+    if (token.type !== "inline" || !token.map || !token.children) continue;
+    let index = token.map[0];
+    for (const child of token.children) {
+      if (child.type === "softbreak" || child.type === "hardbreak") index++;
+      if (child.type !== "link_open") continue;
+      const href = child.attrGet("href");
+      if (href === null) continue;
+      const urls = links.get(index) ?? [];
+      urls.push(href);
+      links.set(index, urls);
+    }
+  }
+  return links;
+}
+
+function isCodexNoticeLink(value: string) {
+  return /^https:\/\/(?:developers\.openai\.com\/codex\/changelog|learn\.chatgpt\.com\/docs\/changelog)\/?#codex-\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/.test(value);
+}
+
+function isOfficialReportSource(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    if (isCodexNoticeLink(value)) return true;
+    if (url.hostname === "github.com") return /^\/(openai\/codex|anthropics\/claude-code)\/releases\/tag\/[^/]+$/.test(url.pathname);
+    if (url.hostname === "openrouter.ai") return ["/api/v1/models", "/docs/api/reference/limits", "/docs/api_reference/limits"].includes(url.pathname);
+    if (url.hostname === "docs.bigmodel.cn") return url.pathname === "/cn/guide/start/pricing";
+    return url.hostname === "developers.cloudflare.com" && url.pathname === "/workers-ai/platform/pricing/";
+  } catch {
+    return false;
+  }
+}
 
 type QualityIssue = { line: number; message: string };
+type SourceBlock = {
+  index: number;
+  official: boolean;
+  links: Array<{ line: number; href: string }>;
+};
+
+function validateSourceBlock(block: SourceBlock, seenTweets: Map<string, number>): QualityIssue[] {
+  const issues: QualityIssue[] = [];
+  if (block.official) {
+    if (!block.links.length) {
+      issues.push({ line: block.index + 1, message: "缺少已接入的官方文档或发布链接" });
+    }
+    for (const { line, href } of block.links) {
+      if (!isOfficialReportSource(href)) {
+        issues.push({ line, message: "官方来源包含未接入的文档或发布链接" });
+      }
+    }
+    return issues;
+  }
+
+  let hasTweet = false;
+  for (const { line, href } of block.links) {
+    const tweetId = href.match(/^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com)\/(?:\w+|i\/web)\/status\/(\d+)(?:[/?#]|$)/i)?.[1];
+    if (!tweetId) continue;
+    hasTweet = true;
+    const previous = seenTweets.get(tweetId);
+    if (previous !== undefined) {
+      issues.push({ line, message: `来源推文重复（首次出现于第 ${previous} 行）` });
+    } else {
+      seenTweets.set(tweetId, line);
+    }
+  }
+  if (!hasTweet) {
+    issues.push({ line: block.index + 1, message: "相关推文章节缺少有效 X 来源链接" });
+  }
+  return issues;
+}
 
 function hasCjk(text: string): boolean {
   return /[\u3400-\u9fff]/u.test(text);
@@ -68,19 +146,33 @@ function parseReport(markdown: string): { lines: string[]; issues: QualityIssue[
   const headingIndexes = lines
     .map((line, index) => (line.startsWith("### ") ? index : -1))
     .filter((index) => index >= 0);
-  const sourceUrls: Array<{ line: number; url: string }> = [];
-  for (const headingIndex of headingIndexes) {
+  const links = linksByLine(markdown);
+  const seenTweets = new Map<string, number>();
+  for (const [position, headingIndex] of headingIndexes.entries()) {
     const title = lines[headingIndex]!.replace(/^###\s+/, "").trim();
     if (looksLikeUntranslatedEnglish(title)) {
       issues.push({ line: headingIndex + 1, message: "资讯标题疑似仍为英文原文" });
     }
-    const end = headingIndexes.find((index) => index > headingIndex) ?? lines.length;
-    const section = lines.slice(headingIndex + 1, end);
-    const relatedIndex = section.findIndex((line) => line.trim() === "相关推文：");
-    if (relatedIndex < 0) {
-      issues.push({ line: headingIndex + 1, message: "资讯缺少“相关推文：”和来源链接" });
+    const end = headingIndexes[position + 1] ?? lines.length;
+    const sources: SourceBlock[] = [];
+    for (let index = headingIndex + 1; index < end; index++) {
+      const label = lines[index]!.trim();
+      if (label === "相关推文：" || label === "官方来源：") {
+        sources.push({ index, official: label === "官方来源：", links: [] });
+        continue;
+      }
+      const source = sources.at(-1);
+      if (!source) continue;
+      // The publisher appends this metadata after the last source block.
+      if (/^远端地址：https?:\/\/\S+$/.test(label)) continue;
+      for (const href of links.get(index) ?? []) {
+        source.links.push({ line: index + 1, href });
+      }
     }
-    const body = relatedIndex >= 0 ? section.slice(0, relatedIndex) : section;
+    if (sources.length === 0) {
+      issues.push({ line: headingIndex + 1, message: "资讯缺少“相关推文：”或“官方来源：”和来源链接" });
+    }
+    const body = lines.slice(headingIndex + 1, sources[0]?.index ?? end);
     if (!body.some((line) => line.trim() && !line.trim().startsWith("---"))) {
       issues.push({ line: headingIndex + 1, message: "资讯缺少正文" });
     }
@@ -91,26 +183,8 @@ function parseReport(markdown: string): { lines: string[]; issues: QualityIssue[
         issues.push({ line: headingIndex + offset + 2, message: "资讯正文疑似直接使用英文原文" });
       }
     }
-    let sectionSourceCount = 0;
-    for (let offset = 0; offset < section.length; offset++) {
-      const match = section[offset]!.match(/https?:\/\/(?:x\.com|twitter\.com)\/[^\s)]+\/status\/\d+/);
-      if (match) {
-        sectionSourceCount += 1;
-        sourceUrls.push({ line: headingIndex + offset + 2, url: match[0] });
-      }
-    }
-    if (relatedIndex >= 0 && sectionSourceCount === 0) {
-      issues.push({ line: headingIndex + relatedIndex + 2, message: "相关推文章节缺少有效 X 来源链接" });
-    }
-  }
-
-  const seen = new Map<string, number>();
-  for (const source of sourceUrls) {
-    const previous = seen.get(source.url);
-    if (previous !== undefined) {
-      issues.push({ line: source.line, message: `来源推文重复（首次出现于第 ${previous} 行）` });
-    } else {
-      seen.set(source.url, source.line);
+    for (const source of sources) {
+      issues.push(...validateSourceBlock(source, seenTweets));
     }
   }
   return { lines, issues };
