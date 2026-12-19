@@ -1,3 +1,19 @@
+## 0.4.0 - 2026-12-19
+
+### Features
+- Add the X Follow workflow for collecting timeline posts, preparing Chinese reports, checking their quality, and optionally publishing reports or sending highlights to Feishu.
+- Check report structure, Chinese summaries, and source links before publishing. Validate the actual destinations of official links and detect repeated tweets across mixed source sections.
+- Include short AI product quota reset announcements, including posts that mix Chinese and English.
+
+### Fixes
+- Discover timeline queries from the signed-in X client and record the end of the collection period after fetching posts.
+- Preserve existing reports under `web/` when the workspace has no report directory. Use the project root for new workspace installations.
+- Add configurable timeouts for X, report uploads, and Feishu requests. Save the published report URL atomically.
+- Update and lock the web service dependencies.
+
+### Testing
+- Isolate server reporter tests from local `.env` settings and run the Bun and Vitest suites separately.
+
 ## 0.3.1 - 2026-07-07
 
 ### Fixes
