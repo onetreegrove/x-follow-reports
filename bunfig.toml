@@ -1,0 +1,3 @@
+[test]
+# Web tests use Vitest and the Vue plugin via pnpm test.
+root = "./.agents/skills"

@@ -1,4 +1,4 @@
-import { describe, expect, test, afterAll, beforeAll } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,17 +7,41 @@ import { findLatestReport, resolveServerUrl, resolveToken, writeRemoteUrlToRepor
 const TEST_DIR = path.join(os.tmpdir(), "server-reporter-test-sandbox");
 
 describe("server-reporter configuration resolution", () => {
+  const envFile = {
+    REPORT_SERVER_URL: "http://envfile.example.com",
+    REPORT_UPLOAD_TOKEN: "env-file-token"
+  };
+  const savedEnv = new Map<string, string | undefined>();
+
+  // Bun loads the local .env into process.env before the tests run.
+  beforeEach(() => {
+    for (const key of ["REPORT_SERVER_URL", "REPORT_UPLOAD_TOKEN"]) {
+      savedEnv.set(key, process.env[key]);
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    savedEnv.clear();
+  });
+
   test("resolveServerUrl prioritizes CLI argument over environment variables", async () => {
-    const url = await resolveServerUrl("http://cli.example.com", {
-      REPORT_SERVER_URL: "http://envfile.example.com"
-    });
+    process.env.REPORT_SERVER_URL = "http://process.example.com";
+    const url = await resolveServerUrl("http://cli.example.com", envFile);
     expect(url).toBe("http://cli.example.com");
   });
 
-  test("resolveServerUrl falls back to env variables", async () => {
-    const url = await resolveServerUrl("", {
-      REPORT_SERVER_URL: "http://envfile.example.com"
-    });
+  test("resolveServerUrl prioritizes the process environment over the env file", async () => {
+    process.env.REPORT_SERVER_URL = "http://process.example.com";
+    expect(await resolveServerUrl("", envFile)).toBe("http://process.example.com");
+  });
+
+  test("resolveServerUrl falls back to the env file", async () => {
+    const url = await resolveServerUrl("", envFile);
     expect(url).toBe("http://envfile.example.com");
   });
 
@@ -27,16 +51,19 @@ describe("server-reporter configuration resolution", () => {
   });
 
   test("resolveToken prioritizes CLI token", async () => {
-    const token = await resolveToken("cli-token", "non-existent-path", {
-      REPORT_UPLOAD_TOKEN: "env-file-token"
-    }, false);
+    process.env.REPORT_UPLOAD_TOKEN = "process-token";
+    const token = await resolveToken("cli-token", "non-existent-path", envFile, false);
     expect(token).toBe("cli-token");
   });
 
+  test("resolveToken prioritizes the process environment over the env file", async () => {
+    process.env.REPORT_UPLOAD_TOKEN = "process-token";
+    const token = await resolveToken("", "non-existent-path", envFile, false);
+    expect(token).toBe("process-token");
+  });
+
   test("resolveToken falls back to env file token", async () => {
-    const token = await resolveToken("", "non-existent-path", {
-      REPORT_UPLOAD_TOKEN: "env-file-token"
-    }, false);
+    const token = await resolveToken("", "non-existent-path", envFile, false);
     expect(token).toBe("env-file-token");
   });
 

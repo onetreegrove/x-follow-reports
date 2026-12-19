@@ -188,13 +188,19 @@ http://127.0.0.1:8787
 
 ## 测试
 
-运行测试：
+在项目根目录运行两套测试。Web 使用 Vitest 和 Vue 插件，Skill 脚本使用 Bun。首次运行 Skill 测试前，先安装报告脚本的依赖。
 
 ```bash
-pnpm test
+(cd .agents/skills/x-follow-report/scripts && bun install --frozen-lockfile)
 ```
 
-监听模式：
+运行全部测试时，可以保留本地 `.env`。
+
+```bash
+pnpm test && bun test
+```
+
+下面的命令会在 Web 文件修改后自动重跑相关测试。
 
 ```bash
 pnpm test:watch

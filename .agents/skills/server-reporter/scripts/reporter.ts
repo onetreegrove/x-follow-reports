@@ -206,9 +206,6 @@ function requireValue(arg: string, value: string | undefined): string {
 }
 
 async function main() {
-  // Prevent executing when imported during testing
-  if (process.env.NODE_ENV === "test") return;
-
   try {
     let reportPath = "";
     let cliServerUrl = "";
@@ -336,4 +333,6 @@ async function main() {
   }
 }
 
-main();
+if (import.meta.main && process.env.NODE_ENV !== "test") {
+  void main();
+}
